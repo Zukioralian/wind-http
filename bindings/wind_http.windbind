@@ -1,0 +1,15 @@
+header <wind_http.h>
+link "wind_http"
+
+func whttp_timeout(int.seconds) -> void = whttp_timeout
+func whttp_header(str.key borrow_cstr, str.value borrow_cstr) -> void = whttp_header
+func whttp_clear_headers() -> void = whttp_clear_headers
+
+func whttp_get(str.url borrow_cstr) -> str = whttp_get copy_cstr
+func whttp_post(str.url borrow_cstr, str.body borrow_cstr, str.content_type borrow_cstr) -> str = whttp_post copy_cstr
+func whttp_put(str.url borrow_cstr, str.body borrow_cstr, str.content_type borrow_cstr) -> str = whttp_put copy_cstr
+func whttp_patch(str.url borrow_cstr, str.body borrow_cstr, str.content_type borrow_cstr) -> str = whttp_patch copy_cstr
+func whttp_delete(str.url borrow_cstr) -> str = whttp_delete copy_cstr
+func whttp_head(str.url borrow_cstr) -> int = whttp_head
+func whttp_download(str.url borrow_cstr, str.save_path borrow_cstr) -> int = whttp_download
+func whttp_status() -> int = whttp_status
