@@ -4,6 +4,8 @@ link "wind_http"
 func whttp_timeout(int.seconds) -> void = whttp_timeout
 func whttp_header(str.key borrow_cstr, str.value borrow_cstr) -> void = whttp_header
 func whttp_clear_headers() -> void = whttp_clear_headers
+func whttp_basic_auth(str.user borrow_cstr, str.pass borrow_cstr) -> void = whttp_basic_auth
+func whttp_bearer(str.token borrow_cstr) -> void = whttp_bearer
 
 func whttp_get(str.url borrow_cstr) -> str = whttp_get copy_cstr
 func whttp_post(str.url borrow_cstr, str.body borrow_cstr, str.content_type borrow_cstr) -> str = whttp_post copy_cstr
@@ -13,3 +15,4 @@ func whttp_delete(str.url borrow_cstr) -> str = whttp_delete copy_cstr
 func whttp_head(str.url borrow_cstr) -> int = whttp_head
 func whttp_download(str.url borrow_cstr, str.save_path borrow_cstr) -> int = whttp_download
 func whttp_status() -> int = whttp_status
+func whttp_resp_header(str.name borrow_cstr) -> str = whttp_resp_header copy_cstr
