@@ -6,6 +6,10 @@ func whttp_header(str.key borrow_cstr, str.value borrow_cstr) -> void = whttp_he
 func whttp_clear_headers() -> void = whttp_clear_headers
 func whttp_basic_auth(str.user borrow_cstr, str.pass borrow_cstr) -> void = whttp_basic_auth
 func whttp_bearer(str.token borrow_cstr) -> void = whttp_bearer
+func whttp_set_verify(int.on) -> void = whttp_set_verify
+func whttp_set_redirect(int.max_redirs) -> void = whttp_set_redirect
+func whttp_set_proxy(str.url borrow_cstr) -> void = whttp_set_proxy
+func whttp_set_max_body(int.bytes) -> void = whttp_set_max_body
 
 func whttp_get(str.url borrow_cstr) -> str = whttp_get copy_cstr
 func whttp_post(str.url borrow_cstr, str.body borrow_cstr, str.content_type borrow_cstr) -> str = whttp_post copy_cstr
@@ -14,5 +18,13 @@ func whttp_patch(str.url borrow_cstr, str.body borrow_cstr, str.content_type bor
 func whttp_delete(str.url borrow_cstr) -> str = whttp_delete copy_cstr
 func whttp_head(str.url borrow_cstr) -> int = whttp_head
 func whttp_download(str.url borrow_cstr, str.save_path borrow_cstr) -> int = whttp_download
+func whttp_clear_form() -> void = whttp_clear_form
+func whttp_form_field(str.name borrow_cstr, str.value borrow_cstr) -> void = whttp_form_field
+func whttp_form_file(str.name borrow_cstr, str.path borrow_cstr) -> void = whttp_form_file
+func whttp_post_form(str.url borrow_cstr) -> str = whttp_post_form copy_cstr
+func whttp_put_form(str.url borrow_cstr) -> str = whttp_put_form copy_cstr
+
 func whttp_status() -> int = whttp_status
+func whttp_exit_code() -> int = whttp_exit_code
+func whttp_truncated() -> int = whttp_truncated
 func whttp_resp_header(str.name borrow_cstr) -> str = whttp_resp_header copy_cstr

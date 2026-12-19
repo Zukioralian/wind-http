@@ -6,6 +6,8 @@ HTTP/HTTPS-клиент для языка Wind через C-FFI и `curl`.
 
 - `wind`, `gcc`, `make`, `curl`
 
+Проверка: `make test` (нужен `python3` для локального сервера).
+
 ## Сборка
 
 ```sh
