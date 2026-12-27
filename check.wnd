@@ -1,0 +1,5 @@
+use wind_http
+
+wind_http.whttp_timeout(5)
+wind_http.whttp_header("Accept", "application/json")
+wind_http.whttp_clear_headers()

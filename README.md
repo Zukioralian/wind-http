@@ -4,14 +4,23 @@ HTTP/HTTPS-клиент для языка Wind через C-FFI и `curl`.
 
 ## Зависимости
 
-- `wind`, `gcc`, `make`, `curl`
+Сборка для Linux x86_64 с glibc:
+
+- Wind 4.0.0 (`wind`, `wndpkg`), `bubblewrap`, `binutils`
+- `gcc`, `make`, `curl`
 
 Проверка: `make test` (нужен `python3` для локального сервера).
 
 ## Сборка
 
 ```sh
-make
+make check
+```
+
+`make` собирает пакет в `.build/package`. Чтобы подключить его к другому проекту, выполни из каталога того проекта:
+
+```sh
+wndpkg install --offline --local ../wind-http/.build/package
 ```
 
 ## Функции

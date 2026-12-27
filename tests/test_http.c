@@ -5,9 +5,6 @@
 #include <string.h>
 #include <time.h>
 
-/* The library ships its own main() that calls wind_main(), so the test
-   provides wind_main() instead of main(). */
-int wind_main(void);
 
 static int fails = 0;
 
@@ -15,7 +12,7 @@ static int fails = 0;
     if (!(cond)) { fails++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } \
 } while (0)
 
-int wind_main(void) {
+int main(void) {
     const int port = 18734;
     system("rm -rf /tmp/whttp_test && mkdir -p /tmp/whttp_test/sub");
     FILE *f = fopen("/tmp/whttp_test/index.html", "w");

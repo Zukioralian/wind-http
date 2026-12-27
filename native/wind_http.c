@@ -6,7 +6,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-extern int wind_main(void);
 
 static int  g_timeout = 30;
 static int  g_status  = 0;
@@ -311,8 +310,4 @@ const char *whttp_resp_header(const char *name) {
         p = eol + 1;
     }
     return g_hdr_val;
-}
-
-int main(void) {
-    return wind_main();
 }

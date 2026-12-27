@@ -1,2 +1,4 @@
 .build/
 /demo
+/wind.lock
+/wind.lock.guard

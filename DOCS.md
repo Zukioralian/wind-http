@@ -3,7 +3,7 @@
 Подключение в `.wnd`:
 
 ```wind
-c.import <wind_http>
+use wind_http
 ```
 
 ## Настройки и заголовки

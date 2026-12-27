@@ -1,0 +1,41 @@
+schema = 2
+[package]
+name = "wind_http"
+type = "native"
+
+[native]
+schema = 1
+mode = "manual"
+headers = ["wind_http.h"]
+functions = [
+  {name="whttp_timeout", symbol="whttp_timeout", params=["int"], result="void"},
+  {name="whttp_header", symbol="whttp_header", params=["const char*", "const char*"], result="void", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}]},
+  {name="whttp_clear_headers", symbol="whttp_clear_headers", params=[], result="void"},
+  {name="whttp_basic_auth", symbol="whttp_basic_auth", params=["const char*", "const char*"], result="void", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}]},
+  {name="whttp_bearer", symbol="whttp_bearer", params=["const char*"], result="void", args=[{index=1, policy="borrow_cstr"}]},
+  {name="whttp_set_verify", symbol="whttp_set_verify", params=["int"], result="void"},
+  {name="whttp_set_redirect", symbol="whttp_set_redirect", params=["int"], result="void"},
+  {name="whttp_set_proxy", symbol="whttp_set_proxy", params=["const char*"], result="void", args=[{index=1, policy="borrow_cstr"}]},
+  {name="whttp_set_max_body", symbol="whttp_set_max_body", params=["int"], result="void"},
+  {name="whttp_get", symbol="whttp_get", params=["const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}]},
+  {name="whttp_post", symbol="whttp_post", params=["const char*", "const char*", "const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}, {index=3, policy="borrow_cstr"}]},
+  {name="whttp_put", symbol="whttp_put", params=["const char*", "const char*", "const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}, {index=3, policy="borrow_cstr"}]},
+  {name="whttp_patch", symbol="whttp_patch", params=["const char*", "const char*", "const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}, {index=3, policy="borrow_cstr"}]},
+  {name="whttp_delete", symbol="whttp_delete", params=["const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}]},
+  {name="whttp_head", symbol="whttp_head", params=["const char*"], result="int", args=[{index=1, policy="borrow_cstr"}]},
+  {name="whttp_download", symbol="whttp_download", params=["const char*", "const char*"], result="int", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}]},
+  {name="whttp_clear_form", symbol="whttp_clear_form", params=[], result="void"},
+  {name="whttp_form_field", symbol="whttp_form_field", params=["const char*", "const char*"], result="void", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}]},
+  {name="whttp_form_file", symbol="whttp_form_file", params=["const char*", "const char*"], result="void", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}]},
+  {name="whttp_post_form", symbol="whttp_post_form", params=["const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}]},
+  {name="whttp_put_form", symbol="whttp_put_form", params=["const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}]},
+  {name="whttp_status", symbol="whttp_status", params=[], result="int"},
+  {name="whttp_exit_code", symbol="whttp_exit_code", params=[], result="int"},
+  {name="whttp_truncated", symbol="whttp_truncated", params=[], result="int"},
+  {name="whttp_resp_header", symbol="whttp_resp_header", params=["const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}]},
+]
+
+[[native.providers]]
+target = "x86_64-linux-gnu"
+kind = "static"
+files = [{role="archive", path="lib/libwind_http.a", sha256="@SHA256@"}]
