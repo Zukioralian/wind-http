@@ -33,4 +33,3 @@ wndpkg install --offline --local ../wind-http/.build/package
 
 > [!NOTE]
 > Экспериментальный проект, может работать не стабильно.
-> created by gemini
