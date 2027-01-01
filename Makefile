@@ -1,8 +1,10 @@
 WIND ?= $(if $(wildcard ../bin/wind),../bin/wind,wind)
 WNDPKG ?= $(if $(wildcard ../bin/wndpkg),../bin/wndpkg,wndpkg)
 CFLAGS ?= -O2 -Wall -Wextra
+CURL_CFLAGS ?= $(shell pkg-config --cflags libcurl 2>/dev/null)
+CURL_LIBS ?= $(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
 
-.PHONY: all package check clean test
+.PHONY: all package check clean test test-c
 all: package
 
 package: .build/package/wind.toml
@@ -29,10 +31,14 @@ check: wind.lock
 
 .build/wind_http.o: native/wind_http.c native/wind_http.h
 	@mkdir -p .build
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(CURL_CFLAGS) -c $< -o $@
 
 .build/test_http: tests/test_http.c .build/libwind_http.a
-	$(CC) $(CFLAGS) -Inative $< .build/libwind_http.a -o $@
+	$(CC) $(CFLAGS) -Inative $< .build/libwind_http.a $(CURL_LIBS) -o $@
+
+# C tests only, no Wind toolchain needed.
+test-c: .build/test_http
+	./.build/test_http
 
 test: wind.lock .build/test_http
 	$(WIND) run check.wnd
