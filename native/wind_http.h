@@ -12,7 +12,7 @@ void        whttp_set_verify(int on);
 /* Redirects: -1 disables, 0 keeps the default (5), > 0 sets the limit. */
 void        whttp_set_redirect(int max_redirs);
 void        whttp_set_proxy(const char *url);
-/* Cap the response body in bytes; 0 keeps the internal buffer size. */
+/* Cap the response body in bytes; 0 keeps the 64 MiB default. */
 void        whttp_set_max_body(int bytes);
 
 const char *whttp_get(const char *url);
