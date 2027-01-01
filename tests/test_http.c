@@ -92,7 +92,49 @@ int main(void) {
     whttp_post_form(url);
     CHECK(whttp_status() == 501);
 
-    system("pkill -f 'http.server 18734'");
+    /* Echo server for the checks below. */
+    FILE *ep = popen("python3 tests/echo_server[.]py 18735", "r");
+    CHECK(ep != NULL);
+    for (int i = 0; i < 20; i++) nanosleep(&ts, NULL);
+    whttp_clear_headers();
+    whttp_set_redirect(5);
+
+    /* A body starting with @ is data, not a local file upload. */
+    body = whttp_post("http://127.0.0.1:18735/echo", "@/etc/passwd", "text/plain");
+    CHECK(whttp_status() == 200);
+    CHECK(strcmp(body, "@/etc/passwd") == 0);
+
+    /* Only http and https. file:// must not read local files, and a
+       URL that looks like a curl option is not an option. */
+    body = whttp_get("file:///etc/passwd");
+    CHECK(body[0] == '\0');
+    CHECK(whttp_status() == 0);
+    CHECK(whttp_exit_code() != 0);
+    body = whttp_get("-o/tmp/whttp_evil");
+    CHECK(body[0] == '\0');
+    CHECK(whttp_exit_code() != 0);
+    CHECK(whttp_download("file:///etc/passwd", "/tmp/whttp_test/stolen") == 0);
+
+    /* A redirect out of http/https is refused too. */
+    whttp_get("http://127.0.0.1:18735/redirect-file");
+    CHECK(whttp_exit_code() != 0);
+
+    /* Truncation keeps the real status. */
+    whttp_set_max_body(1000);
+    body = whttp_get("http://127.0.0.1:18735/big");
+    CHECK(whttp_status() == 200);
+    CHECK(strlen(body) == 1000);
+    CHECK(whttp_truncated() == 1);
+    whttp_set_max_body(0);
+
+    /* Cookies set by one response go out with the next request. */
+    whttp_get("http://127.0.0.1:18735/set-cookie");
+    body = whttp_get("http://127.0.0.1:18735/cookie");
+    CHECK(strstr(body, "session=abc123") != NULL);
+
+    system("pkill -f 'echo_server[.]py 18735'");
+    if (ep) pclose(ep);
+    system("pkill -f 'http[.]server 18734'");
     pclose(sp);
     if (fails) {
         fprintf(stderr, "%d checks failed\n", fails);
