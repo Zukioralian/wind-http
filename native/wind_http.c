@@ -1,32 +1,87 @@
 #include "wind_http.h"
+
+#include <curl/curl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
+/* The client used to build a shell command line for curl. That made the
+   URL, the body and every header part of a shell program: a body starting
+   with @ uploaded a local file, a URL starting with - became a curl
+   option, and file:// read local files. libcurl takes all of it as data,
+   so none of those readings exist anymore. */
 
-static int  g_timeout = 30;
-static int  g_status  = 0;
-static int  g_exit    = 0;
-static int  g_verify  = 1;
-static int  g_redirs  = 5;
-static int  g_max_body = 0;
-static int  g_truncated = 0;
-static char g_proxy[512] = {0};
-static char g_headers[4096] = {0};
-static char g_form[4096] = {0};
-static char g_resp[262144]   = {0};
-static char g_resp_headers[32768] = {0};
-static char g_hdr_val[2048] = {0};
+#define DEFAULT_MAX_BODY (64u * 1024u * 1024u)
+
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} Buf;
+
+typedef struct {
+    char *name;
+    char *value; /* field value, or file path when is_file */
+    int is_file;
+} FormPart;
+
+static int g_timeout = 30;
+static int g_status = 0;
+static int g_exit = 0;
+static int g_verify = 1;
+static int g_redirs = 5;
+static size_t g_max_body = 0; /* 0: DEFAULT_MAX_BODY */
+static int g_truncated = 0;
+static char *g_proxy = NULL;
+
+static char **g_headers = NULL;
+static size_t g_nheaders = 0, g_headers_cap = 0;
+
+static FormPart *g_form = NULL;
+static size_t g_nform = 0, g_form_cap = 0;
+
+static Buf g_resp = {0};
+static Buf g_resp_headers = {0};
+static char *g_hdr_val = NULL;
+
+/* One handle for the process: with the cookie engine on, cookies set by a
+   response are sent with later requests. */
+static CURL *g_curl = NULL;
+
+static char *xstrdup(const char *s) {
+    size_t n = strlen(s) + 1;
+    char *p = malloc(n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
+
+static int buf_append(Buf *b, const char *data, size_t n) {
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = b->cap ? b->cap : 4096;
+        while (cap < b->len + n + 1) cap *= 2;
+        char *nd = realloc(b->data, cap);
+        if (!nd) return 0;
+        b->data = nd;
+        b->cap = cap;
+    }
+    memcpy(b->data + b->len, data, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+    return 1;
+}
+
+static void buf_reset(Buf *b) {
+    b->len = 0;
+    if (b->data) b->data[0] = '\0';
+}
+
+static const char *buf_str(Buf *b) {
+    return b->data ? b->data : "";
+}
 
 void whttp_timeout(int seconds) {
     g_timeout = seconds > 0 ? seconds : 30;
-}
-
-void whttp_clear_headers(void) {
-    g_headers[0] = '\0';
 }
 
 void whttp_set_verify(int on) {
@@ -39,11 +94,12 @@ void whttp_set_redirect(int max_redirs) {
 }
 
 void whttp_set_proxy(const char *url) {
-    snprintf(g_proxy, sizeof g_proxy, "%s", url ? url : "");
+    free(g_proxy);
+    g_proxy = (url && url[0]) ? xstrdup(url) : NULL;
 }
 
 void whttp_set_max_body(int bytes) {
-    g_max_body = bytes > 0 ? bytes : 0;
+    g_max_body = bytes > 0 ? (size_t)bytes : 0;
 }
 
 int whttp_truncated(void) {
@@ -54,54 +110,66 @@ int whttp_exit_code(void) {
     return g_exit;
 }
 
-static void sh_escape(const char *src, char *dst, size_t dst_sz) {
-    size_t j = 0;
-    for (size_t i = 0; src && src[i] && j + 5 < dst_sz; i++) {
-        if (src[i] == '\'') {
-            memcpy(dst + j, "'\\''", 4);
-            j += 4;
-        } else {
-            dst[j++] = src[i];
-        }
-    }
-    dst[j] = '\0';
+int whttp_status(void) {
+    return g_status;
 }
 
-static void add_arg(char *cmd, size_t sz, const char *arg) {
-    size_t n = strlen(cmd);
-    if (n + strlen(arg) + 1 < sz)
-        snprintf(cmd + n, sz - n, "%s", arg);
+/* A CR or LF in a header would let one header become two. */
+static int has_crlf(const char *s) {
+    return strchr(s, '\r') != NULL || strchr(s, '\n') != NULL;
 }
 
 void whttp_header(const char *key, const char *value) {
-    if (!key || !value) return;
-    char ek[128], ev[512], h[700];
-    sh_escape(key, ek, sizeof ek);
-    sh_escape(value, ev, sizeof ev);
-    snprintf(h, sizeof h, " -H '%s: %s'", ek, ev);
-    strncat(g_headers, h, sizeof g_headers - strlen(g_headers) - 1);
+    if (!key || !value || !key[0] || has_crlf(key) || has_crlf(value)) return;
+    if (strchr(key, ':') || strchr(key, ' ')) return;
+    size_t n = strlen(key) + strlen(value) + 3;
+    char *line = malloc(n);
+    if (!line) return;
+    snprintf(line, n, "%s: %s", key, value);
+    if (g_nheaders == g_headers_cap) {
+        size_t cap = g_headers_cap ? g_headers_cap * 2 : 8;
+        char **nh = realloc(g_headers, cap * sizeof *nh);
+        if (!nh) { free(line); return; }
+        g_headers = nh;
+        g_headers_cap = cap;
+    }
+    g_headers[g_nheaders++] = line;
+}
+
+void whttp_clear_headers(void) {
+    for (size_t i = 0; i < g_nheaders; i++) free(g_headers[i]);
+    g_nheaders = 0;
 }
 
 void whttp_clear_form(void) {
-    g_form[0] = '\0';
+    for (size_t i = 0; i < g_nform; i++) {
+        free(g_form[i].name);
+        free(g_form[i].value);
+    }
+    g_nform = 0;
+}
+
+static void form_add(const char *name, const char *value, int is_file) {
+    if (!name || !value || has_crlf(name)) return;
+    if (g_nform == g_form_cap) {
+        size_t cap = g_form_cap ? g_form_cap * 2 : 8;
+        FormPart *nf = realloc(g_form, cap * sizeof *nf);
+        if (!nf) return;
+        g_form = nf;
+        g_form_cap = cap;
+    }
+    g_form[g_nform].name = xstrdup(name);
+    g_form[g_nform].value = xstrdup(value);
+    g_form[g_nform].is_file = is_file;
+    if (g_form[g_nform].name && g_form[g_nform].value) g_nform++;
 }
 
 void whttp_form_field(const char *name, const char *value) {
-    if (!name || !value) return;
-    char en[128], ev[512], a[700];
-    sh_escape(name, en, sizeof en);
-    sh_escape(value, ev, sizeof ev);
-    snprintf(a, sizeof a, " -F '%s=%s'", en, ev);
-    strncat(g_form, a, sizeof g_form - strlen(g_form) - 1);
+    form_add(name, value, 0);
 }
 
 void whttp_form_file(const char *name, const char *path) {
-    if (!name || !path) return;
-    char en[128], ep[1024], a[1200];
-    sh_escape(name, en, sizeof en);
-    sh_escape(path, ep, sizeof ep);
-    snprintf(a, sizeof a, " -F '%s=@%s'", en, ep);
-    strncat(g_form, a, sizeof g_form - strlen(g_form) - 1);
+    form_add(name, path, 1);
 }
 
 static void b64_encode(const unsigned char *in, size_t len, char *out, size_t out_sz) {
@@ -117,7 +185,6 @@ static void b64_encode(const unsigned char *in, size_t len, char *out, size_t ou
         out[j++] = tbl[(triple >> 6) & 0x3F];
         out[j++] = tbl[triple & 0x3F];
     }
-    /* Pad the last group, not the whole string. */
     size_t tail = len % 3;
     if (tail == 1 && j >= 2) {
         out[j - 1] = '=';
@@ -130,114 +197,190 @@ static void b64_encode(const unsigned char *in, size_t len, char *out, size_t ou
 
 void whttp_basic_auth(const char *user, const char *pass) {
     if (!user || !pass) return;
-    char creds[512], b64[768], auth[800];
-    snprintf(creds, sizeof creds, "%s:%s", user, pass);
-    b64_encode((const unsigned char *)creds, strlen(creds), b64, sizeof b64);
-    snprintf(auth, sizeof auth, "Basic %s", b64);
-    whttp_header("Authorization", auth);
+    size_t clen = strlen(user) + strlen(pass) + 2;
+    char *creds = malloc(clen);
+    if (!creds) return;
+    snprintf(creds, clen, "%s:%s", user, pass);
+    size_t blen = ((clen + 2) / 3) * 4 + 8;
+    char *b64 = malloc(blen);
+    if (b64) {
+        b64_encode((const unsigned char *)creds, strlen(creds), b64, blen);
+        size_t alen = strlen(b64) + 7;
+        char *auth = malloc(alen);
+        if (auth) {
+            snprintf(auth, alen, "Basic %s", b64);
+            whttp_header("Authorization", auth);
+            free(auth);
+        }
+        free(b64);
+    }
+    free(creds);
 }
 
 void whttp_bearer(const char *token) {
     if (!token) return;
-    char auth[1024];
-    snprintf(auth, sizeof auth, "Bearer %s", token);
+    size_t n = strlen(token) + 8;
+    char *auth = malloc(n);
+    if (!auth) return;
+    snprintf(auth, n, "Bearer %s", token);
     whttp_header("Authorization", auth);
+    free(auth);
+}
+
+/* Only http and https. Anything else (file:, dict:, gopher:) is refused
+   before libcurl sees it, and redirects stay inside the same pair. */
+static int url_allowed(const char *url) {
+    if (!url) return 0;
+    if (has_crlf(url) || strchr(url, ' ')) return 0;
+    return strncasecmp(url, "http://", 7) == 0 ||
+           strncasecmp(url, "https://", 8) == 0;
+}
+
+static size_t write_body(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    size_t n = size * nmemb;
+    Buf *b = userdata;
+    size_t cap = g_max_body ? g_max_body : DEFAULT_MAX_BODY;
+    if (b->len < cap) {
+        size_t keep = cap - b->len;
+        if (keep > n) keep = n;
+        if (!buf_append(b, ptr, keep)) return 0;
+        if (keep < n) g_truncated = 1;
+    } else if (n > 0) {
+        g_truncated = 1;
+    }
+    /* Report the full chunk as consumed so the transfer runs to the end
+       and the status code is the real one, not a guess from the tail of
+       a truncated body. */
+    return n;
+}
+
+static size_t write_file(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    return fwrite(ptr, size, nmemb, (FILE *)userdata);
+}
+
+static size_t write_header(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    size_t n = size * nmemb;
+    if (!buf_append((Buf *)userdata, ptr, n)) return 0;
+    return n;
+}
+
+static CURL *handle(void) {
+    if (!g_curl) {
+        curl_global_init(CURL_GLOBAL_DEFAULT);
+        g_curl = curl_easy_init();
+    }
+    if (g_curl) curl_easy_reset(g_curl);
+    return g_curl;
+}
+
+/* Runs one request. When out_file is set the body streams to it instead
+   of the response buffer. Returns the libcurl result code. */
+static CURLcode perform(const char *method, const char *url, const char *body,
+                        const char *ctype, int form, FILE *out_file) {
+    buf_reset(&g_resp);
+    buf_reset(&g_resp_headers);
+    g_status = 0;
+    g_exit = 0;
+    g_truncated = 0;
+    if (!url_allowed(url)) {
+        g_exit = CURLE_URL_MALFORMAT;
+        return CURLE_URL_MALFORMAT;
+    }
+    CURL *curl = handle();
+    if (!curl) {
+        g_exit = CURLE_FAILED_INIT;
+        return CURLE_FAILED_INIT;
+    }
+
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#else
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)g_timeout);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+    /* In-memory cookie jar for the life of the process. */
+    curl_easy_setopt(curl, CURLOPT_COOKIEFILE, "");
+    if (g_redirs >= 0) {
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, (long)g_redirs);
+    }
+    if (!g_verify) {
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    }
+    if (g_proxy) curl_easy_setopt(curl, CURLOPT_PROXY, g_proxy);
+
+    struct curl_slist *headers = NULL;
+    for (size_t i = 0; i < g_nheaders; i++)
+        headers = curl_slist_append(headers, g_headers[i]);
+    char *ct_line = NULL;
+    if (!form && ctype && ctype[0] && !has_crlf(ctype)) {
+        size_t n = strlen(ctype) + 16;
+        ct_line = malloc(n);
+        if (ct_line) {
+            snprintf(ct_line, n, "Content-Type: %s", ctype);
+            headers = curl_slist_append(headers, ct_line);
+        }
+    }
+    if (headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
+    curl_mime *mime = NULL;
+    if (form) {
+        mime = curl_mime_init(curl);
+        for (size_t i = 0; mime && i < g_nform; i++) {
+            curl_mimepart *part = curl_mime_addpart(mime);
+            curl_mime_name(part, g_form[i].name);
+            if (g_form[i].is_file)
+                curl_mime_filedata(part, g_form[i].value);
+            else
+                curl_mime_data(part, g_form[i].value, CURL_ZERO_TERMINATED);
+        }
+        if (mime) curl_easy_setopt(curl, CURLOPT_MIMEPOST, mime);
+    } else if (body) {
+        /* POSTFIELDS with an explicit size sends the bytes as they are.
+           A leading @ is just a byte here. */
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
+                         (curl_off_t)strlen(body));
+    }
+    if (!strcmp(method, "HEAD")) {
+        curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+    } else if (strcmp(method, "GET") != 0 || body || form) {
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
+    }
+
+    if (out_file) {
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_file);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, out_file);
+    } else {
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_body);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &g_resp);
+    }
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, write_header);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &g_resp_headers);
+
+    CURLcode rc = curl_easy_perform(curl);
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    g_status = (int)code;
+    g_exit = (int)rc;
+
+    curl_slist_free_all(headers);
+    free(ct_line);
+    if (mime) curl_mime_free(mime);
+    return rc;
 }
 
 static const char *do_req(const char *method, const char *url,
                           const char *body, const char *ctype, int form) {
-    g_resp[0] = '\0';
-    g_resp_headers[0] = '\0';
-    g_status = 0;
-    g_exit = 0;
-    g_truncated = 0;
-    if (!url) return g_resp;
-
-    char hdr_path[] = "/tmp/whttp_hdr_XXXXXX";
-    int hdr_fd = mkstemp(hdr_path);
-    if (hdr_fd >= 0) close(hdr_fd);
-
-    char cmd[24576], eu[2048], eb[4096];
-    size_t cap = g_max_body > 0 ? (size_t)g_max_body : sizeof g_resp - 1;
-    if (cap > sizeof g_resp - 1) cap = sizeof g_resp - 1;
-
-    snprintf(cmd, sizeof cmd, "curl -sS --max-time %d -X %s", g_timeout, method);
-    if (g_redirs >= 0) {
-        char rd[48];
-        snprintf(rd, sizeof rd, " -L --max-redirs %d", g_redirs);
-        add_arg(cmd, sizeof cmd, rd);
-    }
-    if (!g_verify) add_arg(cmd, sizeof cmd, " -k");
-    if (hdr_fd >= 0) {
-        char hdr_arg[128];
-        snprintf(hdr_arg, sizeof hdr_arg, " -D '%s'", hdr_path);
-        add_arg(cmd, sizeof cmd, hdr_arg);
-    }
-    if (g_proxy[0]) {
-        char ep[1200], px[1300];
-        sh_escape(g_proxy, ep, sizeof ep);
-        snprintf(px, sizeof px, " -x '%s'", ep);
-        add_arg(cmd, sizeof cmd, px);
-    }
-    add_arg(cmd, sizeof cmd, g_headers);
-
-    if (form) {
-        add_arg(cmd, sizeof cmd, g_form);
-    } else if (ctype && ctype[0]) {
-        char ec[256];
-        sh_escape(ctype, ec, sizeof ec);
-        char ct[400];
-        snprintf(ct, sizeof ct, " -H 'Content-Type: %s'", ec);
-        add_arg(cmd, sizeof cmd, ct);
-    }
-    if (!form && body && body[0]) {
-        sh_escape(body, eb, sizeof eb);
-        char bd[4300];
-        snprintf(bd, sizeof bd, " -d '%s'", eb);
-        add_arg(cmd, sizeof cmd, bd);
-    }
-
-    sh_escape(url, eu, sizeof eu);
-    char wr[2400];
-    snprintf(wr, sizeof wr, " -w '\\n%%{http_code}' '%s'", eu);
-    add_arg(cmd, sizeof cmd, wr);
-
-    FILE *fp = popen(cmd, "r");
-    if (!fp) {
-        if (hdr_fd >= 0) unlink(hdr_path);
-        return g_resp;
-    }
-    size_t n = 0, keep = cap;
-    while (n < keep) {
-        size_t r = fread(g_resp + n, 1, keep - n, fp);
-        if (r == 0) break;
-        n += r;
-    }
-    g_resp[n] = '\0';
-    /* Drain the rest so curl can finish and pclose reports its status. */
-    char sink[4096];
-    while (fread(sink, 1, sizeof sink, fp) > 0) {
-        g_truncated = 1;
-    }
-    int rc = pclose(fp);
-    if (rc >= 0 && WIFEXITED(rc)) g_exit = WEXITSTATUS(rc);
-
-    if (hdr_fd >= 0) {
-        FILE *hf = fopen(hdr_path, "r");
-        if (hf) {
-            size_t hn = fread(g_resp_headers, 1, sizeof g_resp_headers - 1, hf);
-            g_resp_headers[hn] = '\0';
-            fclose(hf);
-        }
-        unlink(hdr_path);
-    }
-
-    char *nl = strrchr(g_resp, '\n');
-    if (nl) {
-        g_status = atoi(nl + 1);
-        *nl = '\0';
-    }
-    return g_resp;
+    perform(method, url, body, ctype, form, NULL);
+    return buf_str(&g_resp);
 }
 
 const char *whttp_get(const char *url) {
@@ -269,30 +412,30 @@ const char *whttp_put_form(const char *url) {
 }
 
 int whttp_head(const char *url) {
-    do_req("HEAD", url, NULL, NULL, 0);
+    perform("HEAD", url, NULL, NULL, 0, NULL);
     return g_status;
 }
 
 int whttp_download(const char *url, const char *save_path) {
     if (!url || !save_path) return 0;
-    char cmd[16384], eu[2048], ep[2048];
-    sh_escape(url, eu, sizeof eu);
-    sh_escape(save_path, ep, sizeof ep);
-    snprintf(cmd, sizeof cmd, "curl -sS --max-time %d%s%s -o '%s' '%s'",
-             g_timeout, g_redirs >= 0 ? " -L" : "", g_headers, ep, eu);
-    int rc = system(cmd);
-    return (rc >= 0 && WIFEXITED(rc) && WEXITSTATUS(rc) == 0) ? 1 : 0;
-}
-
-int whttp_status(void) {
-    return g_status;
+    FILE *f = fopen(save_path, "wb");
+    if (!f) {
+        g_status = 0;
+        g_exit = CURLE_WRITE_ERROR;
+        return 0;
+    }
+    CURLcode rc = perform("GET", url, NULL, NULL, 0, f);
+    if (fclose(f) != 0 && rc == CURLE_OK) rc = CURLE_WRITE_ERROR;
+    g_exit = (int)rc;
+    return rc == CURLE_OK ? 1 : 0;
 }
 
 const char *whttp_resp_header(const char *name) {
-    g_hdr_val[0] = '\0';
-    if (!name || !name[0]) return g_hdr_val;
+    free(g_hdr_val);
+    g_hdr_val = NULL;
+    if (!name || !name[0]) return "";
     size_t nlen = strlen(name);
-    const char *p = g_resp_headers;
+    const char *p = buf_str(&g_resp_headers);
     while (*p) {
         const char *eol = strchr(p, '\n');
         size_t llen = eol ? (size_t)(eol - p) : strlen(p);
@@ -301,13 +444,14 @@ const char *whttp_resp_header(const char *name) {
             const char *end = p + llen;
             while (v < end && (*v == ' ' || *v == '\t')) v++;
             while (end > v && (end[-1] == '\r' || end[-1] == ' ' || end[-1] == '\t')) end--;
-            size_t vlen = (size_t)(end - v);
-            if (vlen >= sizeof g_hdr_val) vlen = sizeof g_hdr_val - 1;
-            memcpy(g_hdr_val, v, vlen);
-            g_hdr_val[vlen] = '\0';
+            free(g_hdr_val);
+            g_hdr_val = malloc((size_t)(end - v) + 1);
+            if (!g_hdr_val) return "";
+            memcpy(g_hdr_val, v, (size_t)(end - v));
+            g_hdr_val[end - v] = '\0';
         }
         if (!eol) break;
         p = eol + 1;
     }
-    return g_hdr_val;
+    return g_hdr_val ? g_hdr_val : "";
 }
