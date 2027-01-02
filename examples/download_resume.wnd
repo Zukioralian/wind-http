@@ -1,0 +1,11 @@
+// Download with resume and a speed cap, then show progress.
+use wind_http
+
+func.main() {
+    wind_http.whttp_set_max_recv_speed(1048576)
+    int.ok = wind_http.whttp_download_resume("https://example.com/big.iso", "big.iso")
+    console.print(ok)
+    console.print(wind_http.whttp_progress_percent())
+}
+
+main()

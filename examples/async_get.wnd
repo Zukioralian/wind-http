@@ -1,0 +1,13 @@
+// Start a GET on a worker thread and poll progress while it runs.
+use wind_http
+
+func.main() {
+    wind_http.whttp_get_async("https://example.com/big.txt")
+    while wind_http.whttp_async_done() == 0 {
+        console.print(wind_http.whttp_progress_percent())
+    }
+    console.print(wind_http.whttp_async_wait())
+    console.print(wind_http.whttp_body_len())
+}
+
+main()

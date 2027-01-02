@@ -1,0 +1,12 @@
+// GET a JSON document and print the status and body.
+use wind_http
+
+func.main() {
+    wind_http.whttp_timeout(10)
+    wind_http.whttp_header("Accept", "application/json")
+    str.body = wind_http.whttp_get("https://example.com/data.json")
+    console.print(wind_http.whttp_status())
+    console.print(body)
+}
+
+main()

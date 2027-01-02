@@ -3,3 +3,8 @@ use wind_http
 wind_http.whttp_timeout(5)
 wind_http.whttp_header("Accept", "application/json")
 wind_http.whttp_clear_headers()
+wind_http.whttp_set_max_recv_speed(0)
+wind_http.whttp_set_proxy_type("socks5h")
+wind_http.whttp_set_ca_bundle("")
+console.print(wind_http.whttp_progress_percent())
+console.print(wind_http.whttp_async_done())
