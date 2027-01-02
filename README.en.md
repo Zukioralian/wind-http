@@ -8,7 +8,7 @@ An HTTP/HTTPS client for Wind, through C FFI and libcurl.
 
 Builds for Linux x86_64 with glibc:
 
-- Wind 4.0.0 (`wind`, `wndpkg`), `bubblewrap`, `binutils`
+- Wind 4.1.0 (`wind`, `wndpkg`), `bubblewrap`, `binutils`
 - `gcc`, `make`, libcurl headers (the `libcurl4-openssl-dev` package on Debian and Ubuntu)
 
 Check it with `make test`. The tests need `python3` for a local server. For the C tests alone, without Wind, run `make test-c`.
