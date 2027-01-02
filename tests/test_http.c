@@ -15,7 +15,7 @@ static int fails = 0;
 
 int main(void) {
     const int port = 18734;
-    system("rm -rf /tmp/whttp_test && mkdir -p /tmp/whttp_test/sub");
+    if (system("rm -rf /tmp/whttp_test && mkdir -p /tmp/whttp_test/sub") != 0) return 1;
     FILE *f = fopen("/tmp/whttp_test/index.html", "w");
     if (!f) { fprintf(stderr, "cannot write test file\n"); return 1; }
     fputs("hello-http", f);
@@ -182,9 +182,9 @@ int main(void) {
     CHECK(whttp_async_done() == 1);
     CHECK(whttp_body_len() == 100000);
 
-    system("pkill -f 'echo_server[.]py 18735'");
+    if (system("pkill -f 'echo_server[.]py 18735'") < 0) fails++;
     if (ep) pclose(ep);
-    system("pkill -f 'http[.]server 18734'");
+    if (system("pkill -f 'http[.]server 18734'") < 0) fails++;
     pclose(sp);
     if (fails) {
         fprintf(stderr, "%d checks failed\n", fails);

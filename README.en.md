@@ -29,7 +29,10 @@ wndpkg install --offline --local ../wind-http/.build/package
 
 - `whttp_get`, `whttp_post`, `whttp_put`, `whttp_patch`, `whttp_delete`, `whttp_head`
 - `whttp_header`, `whttp_clear_headers`, `whttp_timeout`
-- `whttp_download`, `whttp_status`
+- `whttp_download`, `whttp_download_resume`, `whttp_status`
+- `whttp_post_file`, `whttp_put_file`, `whttp_body_len`, `whttp_body_byte`
+- `whttp_get_async`, `whttp_async_done`, `whttp_async_wait`
+- Proxy auth and type, custom CA and client certificates, speed caps, transfer progress
 
 Only the `http://` and `https://` schemes work, redirects included. Cookies live in process memory and go out with later requests.
 

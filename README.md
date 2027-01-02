@@ -29,7 +29,10 @@ wndpkg install --offline --local ../wind-http/.build/package
 
 - `whttp_get`, `whttp_post`, `whttp_put`, `whttp_patch`, `whttp_delete`, `whttp_head`
 - `whttp_header`, `whttp_clear_headers`, `whttp_timeout`
-- `whttp_download`, `whttp_status`
+- `whttp_download`, `whttp_download_resume`, `whttp_status`
+- `whttp_post_file`, `whttp_put_file`, `whttp_body_len`, `whttp_body_byte`
+- `whttp_get_async`, `whttp_async_done`, `whttp_async_wait`
+- Прокси с авторизацией и типом, свои CA и клиентские сертификаты, пределы скорости, прогресс передачи
 
 Работают только схемы `http://` и `https://`, в том числе после редиректов. Куки хранятся в памяти процесса и уходят со следующими запросами.
 
