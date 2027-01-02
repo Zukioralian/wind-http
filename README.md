@@ -8,7 +8,7 @@ HTTP/HTTPS-клиент для языка Wind через C-FFI и libcurl.
 
 Сборка для Linux x86_64 с glibc:
 
-- Wind 4.0.0 (`wind`, `wndpkg`), `bubblewrap`, `binutils`
+- Wind 4.1.0 (`wind`, `wndpkg`), `bubblewrap`, `binutils`
 - `gcc`, `make`, заголовки libcurl (в Debian и Ubuntu пакет `libcurl4-openssl-dev`)
 
 Проверка: `make test` (нужен `python3` для локального сервера). Только C-тесты, без Wind: `make test-c`.
