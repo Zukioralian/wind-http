@@ -39,6 +39,19 @@ functions = [
   {name="whttp_progress_percent", symbol="whttp_progress_percent", params=[], result="int", threading="thread_safe"},
   {name="whttp_progress_downloaded", symbol="whttp_progress_downloaded", params=[], result="int", threading="thread_safe"},
   {name="whttp_progress_total", symbol="whttp_progress_total", params=[], result="int", threading="thread_safe"},
+  {name="whttp_post_file", symbol="whttp_post_file", params=["const char*", "const char*", "const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}, {index=3, policy="borrow_cstr"}], threading="main_only"},
+  {name="whttp_put_file", symbol="whttp_put_file", params=["const char*", "const char*", "const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}, {index=3, policy="borrow_cstr"}], threading="main_only"},
+  {name="whttp_body_len", symbol="whttp_body_len", params=[], result="int", threading="serialized"},
+  {name="whttp_body_byte", symbol="whttp_body_byte", params=["int"], result="int", threading="serialized"},
+  {name="whttp_save_body", symbol="whttp_save_body", params=["const char*"], result="int", args=[{index=1, policy="borrow_cstr"}], threading="serialized"},
+  {name="whttp_set_proxy_auth", symbol="whttp_set_proxy_auth", params=["const char*", "const char*"], result="void", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}], threading="serialized"},
+  {name="whttp_set_proxy_type", symbol="whttp_set_proxy_type", params=["const char*"], result="void", args=[{index=1, policy="borrow_cstr"}], threading="serialized"},
+  {name="whttp_set_ca_bundle", symbol="whttp_set_ca_bundle", params=["const char*"], result="void", args=[{index=1, policy="borrow_cstr"}], threading="serialized"},
+  {name="whttp_set_client_cert", symbol="whttp_set_client_cert", params=["const char*", "const char*"], result="void", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}], threading="serialized"},
+  {name="whttp_set_pinned_pubkey", symbol="whttp_set_pinned_pubkey", params=["const char*"], result="void", args=[{index=1, policy="borrow_cstr"}], threading="serialized"},
+  {name="whttp_get_async", symbol="whttp_get_async", params=["const char*"], result="int", args=[{index=1, policy="borrow_cstr"}], threading="serialized"},
+  {name="whttp_async_done", symbol="whttp_async_done", params=[], result="int", threading="thread_safe"},
+  {name="whttp_async_wait", symbol="whttp_async_wait", params=[], result="int", threading="serialized"},
 ]
 
 [[native.providers]]

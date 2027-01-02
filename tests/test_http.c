@@ -149,6 +149,39 @@ int main(void) {
     whttp_set_max_recv_speed(0);
     whttp_set_max_send_speed(0);
 
+    /* Binary upload streamed from a file, NUL bytes included. */
+    {
+        const unsigned char bin[] = {0, 1, 2, 0, 255, 10, 0, 65};
+        FILE *bf = fopen("/tmp/whttp_test/bin.dat", "wb");
+        fwrite(bin, 1, sizeof bin, bf);
+        fclose(bf);
+        whttp_post_file("http://127.0.0.1:18735/echo",
+                        "/tmp/whttp_test/bin.dat", "application/octet-stream");
+        CHECK(whttp_status() == 200);
+        CHECK(whttp_body_len() == (int)sizeof bin);
+        CHECK(whttp_body_byte(0) == 0 && whttp_body_byte(4) == 255);
+        CHECK(whttp_body_byte(99) == -1);
+        CHECK(whttp_save_body("/tmp/whttp_test/bin.out") == 1);
+        struct stat bst;
+        CHECK(stat("/tmp/whttp_test/bin.out", &bst) == 0 && bst.st_size == 8);
+    }
+    /* Proxy and TLS material setters accept and clear values. */
+    whttp_set_proxy_auth("user", "pass");
+    whttp_set_proxy_type("socks5h");
+    whttp_set_ca_bundle("");
+    whttp_set_client_cert("", "");
+    whttp_set_pinned_pubkey("");
+    whttp_set_proxy("");
+    whttp_set_proxy_auth("", "");
+    whttp_set_proxy_type("");
+    body = whttp_get("http://127.0.0.1:18735/big");
+    CHECK(whttp_status() == 200);
+    /* Async GET on a worker thread. */
+    CHECK(whttp_get_async("http://127.0.0.1:18735/big") == 1);
+    CHECK(whttp_async_wait() == 200);
+    CHECK(whttp_async_done() == 1);
+    CHECK(whttp_body_len() == 100000);
+
     system("pkill -f 'echo_server[.]py 18735'");
     if (ep) pclose(ep);
     system("pkill -f 'http[.]server 18734'");
