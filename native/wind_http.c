@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <pthread.h>
+#include <stdatomic.h>
 
 /* The client used to build a shell command line for curl. That made the
    URL, the body and every header part of a shell program: a body starting
@@ -48,6 +50,10 @@ static char *g_hdr_val = NULL;
 /* One handle for the process: with the cookie engine on, cookies set by a
    response are sent with later requests. */
 static CURL *g_curl = NULL;
+/* Serialized threading: one request at a time, shared state under one lock. */
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+#define LOCK() pthread_mutex_lock(&g_lock)
+#define UNLOCK() pthread_mutex_unlock(&g_lock)
 
 static char *xstrdup(const char *s) {
     size_t n = strlen(s) + 1;
@@ -80,46 +86,34 @@ static const char *buf_str(Buf *b) {
     return b->data ? b->data : "";
 }
 
-void whttp_timeout(int seconds) {
-    g_timeout = seconds > 0 ? seconds : 30;
-}
+void whttp_timeout(int seconds) { LOCK(); g_timeout = seconds > 0 ? seconds : 30; UNLOCK(); }
 
-void whttp_set_verify(int on) {
-    g_verify = on ? 1 : 0;
-}
+void whttp_set_verify(int on) { LOCK(); g_verify = on ? 1 : 0; UNLOCK(); }
 
 /* max_redirs < 0 disables redirects, 0 leaves the default, > 0 sets the limit. */
-void whttp_set_redirect(int max_redirs) {
-    g_redirs = max_redirs < 0 ? -1 : (max_redirs == 0 ? 5 : max_redirs);
-}
+void whttp_set_redirect(int max_redirs) { LOCK(); g_redirs = max_redirs < 0 ? -1 : (max_redirs == 0 ? 5 : max_redirs); UNLOCK(); }
 
 void whttp_set_proxy(const char *url) {
+    LOCK();
     free(g_proxy);
     g_proxy = (url && url[0]) ? xstrdup(url) : NULL;
+    UNLOCK();
 }
 
-void whttp_set_max_body(int bytes) {
-    g_max_body = bytes > 0 ? (size_t)bytes : 0;
-}
+void whttp_set_max_body(int bytes) { LOCK(); g_max_body = bytes > 0 ? (size_t)bytes : 0; UNLOCK(); }
 
-int whttp_truncated(void) {
-    return g_truncated;
-}
+int whttp_truncated(void) { LOCK(); int v = g_truncated; UNLOCK(); return v; }
 
-int whttp_exit_code(void) {
-    return g_exit;
-}
+int whttp_exit_code(void) { LOCK(); int v = g_exit; UNLOCK(); return v; }
 
-int whttp_status(void) {
-    return g_status;
-}
+int whttp_status(void) { LOCK(); int v = g_status; UNLOCK(); return v; }
 
 /* A CR or LF in a header would let one header become two. */
 static int has_crlf(const char *s) {
     return strchr(s, '\r') != NULL || strchr(s, '\n') != NULL;
 }
 
-void whttp_header(const char *key, const char *value) {
+static void header_locked(const char *key, const char *value) {
     if (!key || !value || !key[0] || has_crlf(key) || has_crlf(value)) return;
     if (strchr(key, ':') || strchr(key, ' ')) return;
     size_t n = strlen(key) + strlen(value) + 3;
@@ -136,17 +130,21 @@ void whttp_header(const char *key, const char *value) {
     g_headers[g_nheaders++] = line;
 }
 
-void whttp_clear_headers(void) {
+void whttp_header(const char *key, const char *value) { LOCK(); header_locked(key, value); UNLOCK(); }
+
+void whttp_clear_headers(void) { LOCK();
     for (size_t i = 0; i < g_nheaders; i++) free(g_headers[i]);
     g_nheaders = 0;
+    UNLOCK();
 }
 
-void whttp_clear_form(void) {
+void whttp_clear_form(void) { LOCK();
     for (size_t i = 0; i < g_nform; i++) {
         free(g_form[i].name);
         free(g_form[i].value);
     }
     g_nform = 0;
+    UNLOCK();
 }
 
 static void form_add(const char *name, const char *value, int is_file) {
@@ -164,13 +162,9 @@ static void form_add(const char *name, const char *value, int is_file) {
     if (g_form[g_nform].name && g_form[g_nform].value) g_nform++;
 }
 
-void whttp_form_field(const char *name, const char *value) {
-    form_add(name, value, 0);
-}
+void whttp_form_field(const char *name, const char *value) { LOCK(); form_add(name, value, 0); UNLOCK(); }
 
-void whttp_form_file(const char *name, const char *path) {
-    form_add(name, path, 1);
-}
+void whttp_form_file(const char *name, const char *path) { LOCK(); form_add(name, path, 1); UNLOCK(); }
 
 static void b64_encode(const unsigned char *in, size_t len, char *out, size_t out_sz) {
     static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -197,9 +191,10 @@ static void b64_encode(const unsigned char *in, size_t len, char *out, size_t ou
 
 void whttp_basic_auth(const char *user, const char *pass) {
     if (!user || !pass) return;
+    LOCK();
     size_t clen = strlen(user) + strlen(pass) + 2;
     char *creds = malloc(clen);
-    if (!creds) return;
+    if (!creds) { UNLOCK(); return; }
     snprintf(creds, clen, "%s:%s", user, pass);
     size_t blen = ((clen + 2) / 3) * 4 + 8;
     char *b64 = malloc(blen);
@@ -209,22 +204,25 @@ void whttp_basic_auth(const char *user, const char *pass) {
         char *auth = malloc(alen);
         if (auth) {
             snprintf(auth, alen, "Basic %s", b64);
-            whttp_header("Authorization", auth);
+            header_locked("Authorization", auth);
             free(auth);
         }
         free(b64);
     }
     free(creds);
+    UNLOCK();
 }
 
 void whttp_bearer(const char *token) {
     if (!token) return;
+    LOCK();
     size_t n = strlen(token) + 8;
     char *auth = malloc(n);
-    if (!auth) return;
+    if (!auth) { UNLOCK(); return; }
     snprintf(auth, n, "Bearer %s", token);
-    whttp_header("Authorization", auth);
+    header_locked("Authorization", auth);
     free(auth);
+    UNLOCK();
 }
 
 /* Only http and https. Anything else (file:, dict:, gopher:) is refused
@@ -277,6 +275,7 @@ static CURL *handle(void) {
    of the response buffer. Returns the libcurl result code. */
 static CURLcode perform(const char *method, const char *url, const char *body,
                         const char *ctype, int form, FILE *out_file) {
+    LOCK();
     buf_reset(&g_resp);
     buf_reset(&g_resp_headers);
     g_status = 0;
@@ -284,11 +283,13 @@ static CURLcode perform(const char *method, const char *url, const char *body,
     g_truncated = 0;
     if (!url_allowed(url)) {
         g_exit = CURLE_URL_MALFORMAT;
+        UNLOCK();
         return CURLE_URL_MALFORMAT;
     }
     CURL *curl = handle();
     if (!curl) {
         g_exit = CURLE_FAILED_INIT;
+        UNLOCK();
         return CURLE_FAILED_INIT;
     }
 
@@ -374,6 +375,7 @@ static CURLcode perform(const char *method, const char *url, const char *body,
     curl_slist_free_all(headers);
     free(ct_line);
     if (mime) curl_mime_free(mime);
+    UNLOCK();
     return rc;
 }
 
@@ -413,27 +415,27 @@ const char *whttp_put_form(const char *url) {
 
 int whttp_head(const char *url) {
     perform("HEAD", url, NULL, NULL, 0, NULL);
-    return g_status;
+    return whttp_status();
 }
 
 int whttp_download(const char *url, const char *save_path) {
     if (!url || !save_path) return 0;
     FILE *f = fopen(save_path, "wb");
     if (!f) {
-        g_status = 0;
-        g_exit = CURLE_WRITE_ERROR;
+        LOCK(); g_status = 0; g_exit = CURLE_WRITE_ERROR; UNLOCK();
         return 0;
     }
     CURLcode rc = perform("GET", url, NULL, NULL, 0, f);
     if (fclose(f) != 0 && rc == CURLE_OK) rc = CURLE_WRITE_ERROR;
-    g_exit = (int)rc;
+    LOCK(); g_exit = (int)rc; UNLOCK();
     return rc == CURLE_OK ? 1 : 0;
 }
 
 const char *whttp_resp_header(const char *name) {
+    LOCK();
     free(g_hdr_val);
     g_hdr_val = NULL;
-    if (!name || !name[0]) return "";
+    if (!name || !name[0]) { UNLOCK(); return ""; }
     size_t nlen = strlen(name);
     const char *p = buf_str(&g_resp_headers);
     while (*p) {
@@ -446,12 +448,14 @@ const char *whttp_resp_header(const char *name) {
             while (end > v && (end[-1] == '\r' || end[-1] == ' ' || end[-1] == '\t')) end--;
             free(g_hdr_val);
             g_hdr_val = malloc((size_t)(end - v) + 1);
-            if (!g_hdr_val) return "";
+            if (!g_hdr_val) { UNLOCK(); return ""; }
             memcpy(g_hdr_val, v, (size_t)(end - v));
             g_hdr_val[end - v] = '\0';
         }
         if (!eol) break;
         p = eol + 1;
     }
-    return g_hdr_val ? g_hdr_val : "";
+    const char *r = g_hdr_val ? g_hdr_val : "";
+    UNLOCK();
+    return r;
 }
