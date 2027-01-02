@@ -6,6 +6,8 @@
 #include <string.h>
 #include <strings.h>
 #include <pthread.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <stdatomic.h>
 
 /* The client used to build a shell command line for curl. That made the
@@ -36,6 +38,8 @@ static int g_redirs = 5;
 static size_t g_max_body = 0; /* 0: DEFAULT_MAX_BODY */
 static int g_truncated = 0;
 static char *g_proxy = NULL;
+static long g_max_recv = 0, g_max_send = 0;
+static _Atomic long long g_prog_down = 0, g_prog_total = 0;
 
 static char **g_headers = NULL;
 static size_t g_nheaders = 0, g_headers_cap = 0;
@@ -101,6 +105,23 @@ void whttp_set_proxy(const char *url) {
 }
 
 void whttp_set_max_body(int bytes) { LOCK(); g_max_body = bytes > 0 ? (size_t)bytes : 0; UNLOCK(); }
+void whttp_set_max_recv_speed(int bps) { LOCK(); g_max_recv = bps > 0 ? bps : 0; UNLOCK(); }
+void whttp_set_max_send_speed(int bps) { LOCK(); g_max_send = bps > 0 ? bps : 0; UNLOCK(); }
+int whttp_progress_downloaded(void) { return (int)atomic_load(&g_prog_down); }
+int whttp_progress_total(void) { return (int)atomic_load(&g_prog_total); }
+int whttp_progress_percent(void) {
+    long long total = atomic_load(&g_prog_total);
+    if (total <= 0) return -1;
+    long long pct = atomic_load(&g_prog_down) * 100 / total;
+    return pct > 100 ? 100 : (int)pct;
+}
+static int xferinfo(void *ud, curl_off_t dltotal, curl_off_t dlnow,
+                    curl_off_t ultotal, curl_off_t ulnow) {
+    (void)ud; (void)ultotal; (void)ulnow;
+    atomic_store(&g_prog_total, (long long)dltotal);
+    atomic_store(&g_prog_down, (long long)dlnow);
+    return 0;
+}
 
 int whttp_truncated(void) { LOCK(); int v = g_truncated; UNLOCK(); return v; }
 
@@ -274,13 +295,16 @@ static CURL *handle(void) {
 /* Runs one request. When out_file is set the body streams to it instead
    of the response buffer. Returns the libcurl result code. */
 static CURLcode perform(const char *method, const char *url, const char *body,
-                        const char *ctype, int form, FILE *out_file) {
+                        const char *ctype, int form, FILE *out_file,
+                        curl_off_t resume_from) {
     LOCK();
     buf_reset(&g_resp);
     buf_reset(&g_resp_headers);
     g_status = 0;
     g_exit = 0;
     g_truncated = 0;
+    atomic_store(&g_prog_down, 0);
+    atomic_store(&g_prog_total, 0);
     if (!url_allowed(url)) {
         g_exit = CURLE_URL_MALFORMAT;
         UNLOCK();
@@ -316,6 +340,11 @@ static CURLcode perform(const char *method, const char *url, const char *body,
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     }
     if (g_proxy) curl_easy_setopt(curl, CURLOPT_PROXY, g_proxy);
+    if (g_max_recv) curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE, (curl_off_t)g_max_recv);
+    if (g_max_send) curl_easy_setopt(curl, CURLOPT_MAX_SEND_SPEED_LARGE, (curl_off_t)g_max_send);
+    if (resume_from > 0) curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, resume_from);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xferinfo);
 
     struct curl_slist *headers = NULL;
     for (size_t i = 0; i < g_nheaders; i++)
@@ -381,7 +410,7 @@ static CURLcode perform(const char *method, const char *url, const char *body,
 
 static const char *do_req(const char *method, const char *url,
                           const char *body, const char *ctype, int form) {
-    perform(method, url, body, ctype, form, NULL);
+    perform(method, url, body, ctype, form, NULL, 0);
     return buf_str(&g_resp);
 }
 
@@ -414,7 +443,7 @@ const char *whttp_put_form(const char *url) {
 }
 
 int whttp_head(const char *url) {
-    perform("HEAD", url, NULL, NULL, 0, NULL);
+    perform("HEAD", url, NULL, NULL, 0, NULL, 0);
     return whttp_status();
 }
 
@@ -425,8 +454,43 @@ int whttp_download(const char *url, const char *save_path) {
         LOCK(); g_status = 0; g_exit = CURLE_WRITE_ERROR; UNLOCK();
         return 0;
     }
-    CURLcode rc = perform("GET", url, NULL, NULL, 0, f);
+    CURLcode rc = perform("GET", url, NULL, NULL, 0, f, 0);
     if (fclose(f) != 0 && rc == CURLE_OK) rc = CURLE_WRITE_ERROR;
+    LOCK(); g_exit = (int)rc; UNLOCK();
+    return rc == CURLE_OK ? 1 : 0;
+}
+
+int whttp_download_resume(const char *url, const char *save_path) {
+    if (!url || !save_path) return 0;
+    struct stat st;
+    curl_off_t have = (stat(save_path, &st) == 0 && st.st_size > 0)
+                          ? (curl_off_t)st.st_size : 0;
+    FILE *f = fopen(save_path, have > 0 ? "ab" : "wb");
+    if (!f) {
+        LOCK(); g_status = 0; g_exit = CURLE_WRITE_ERROR; UNLOCK();
+        return 0;
+    }
+    CURLcode rc = perform("GET", url, NULL, NULL, 0, f, have);
+    if (fclose(f) != 0 && rc == CURLE_OK) rc = CURLE_WRITE_ERROR;
+    /* A server that ignores Range answers 200 with the whole body
+       appended after the partial file. The correct content is the
+       appended part, so shift it to the start. */
+    if (rc == CURLE_OK && have > 0 && whttp_status() == 200) {
+        FILE *in = fopen(save_path, "rb");
+        if (in && fseek(in, (long)have, SEEK_SET) == 0) {
+            char tmp[8192];
+            size_t n;
+            FILE *out = fopen(save_path, "r+b");
+            if (out) {
+                while ((n = fread(tmp, 1, sizeof tmp, in)) > 0)
+                    if (fwrite(tmp, 1, n, out) != n) break;
+                long end = ftell(out);
+                fclose(out);
+                if (end > 0 && truncate(save_path, end) != 0) rc = CURLE_WRITE_ERROR;
+            }
+        }
+        if (in) fclose(in);
+    }
     LOCK(); g_exit = (int)rc; UNLOCK();
     return rc == CURLE_OK ? 1 : 0;
 }

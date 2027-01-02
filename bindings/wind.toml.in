@@ -33,6 +33,12 @@ functions = [
   {name="whttp_exit_code", symbol="whttp_exit_code", params=[], result="int", threading="serialized"},
   {name="whttp_truncated", symbol="whttp_truncated", params=[], result="int", threading="serialized"},
   {name="whttp_resp_header", symbol="whttp_resp_header", params=["const char*"], result="const char*", result_policy="copy_cstr", args=[{index=1, policy="borrow_cstr"}], threading="main_only"},
+  {name="whttp_download_resume", symbol="whttp_download_resume", params=["const char*", "const char*"], result="int", args=[{index=1, policy="borrow_cstr"}, {index=2, policy="borrow_cstr"}], threading="serialized"},
+  {name="whttp_set_max_recv_speed", symbol="whttp_set_max_recv_speed", params=["int"], result="void", threading="serialized"},
+  {name="whttp_set_max_send_speed", symbol="whttp_set_max_send_speed", params=["int"], result="void", threading="serialized"},
+  {name="whttp_progress_percent", symbol="whttp_progress_percent", params=[], result="int", threading="thread_safe"},
+  {name="whttp_progress_downloaded", symbol="whttp_progress_downloaded", params=[], result="int", threading="thread_safe"},
+  {name="whttp_progress_total", symbol="whttp_progress_total", params=[], result="int", threading="thread_safe"},
 ]
 
 [[native.providers]]

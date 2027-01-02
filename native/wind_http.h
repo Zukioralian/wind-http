@@ -22,6 +22,16 @@ const char *whttp_patch(const char *url, const char *body, const char *content_t
 const char *whttp_delete(const char *url);
 int         whttp_head(const char *url);
 int         whttp_download(const char *url, const char *save_path);
+/* Resume: appends to an existing file with a Range request. */
+int         whttp_download_resume(const char *url, const char *save_path);
+/* Speed caps in bytes per second, 0 means no cap. */
+void        whttp_set_max_recv_speed(int bytes_per_sec);
+void        whttp_set_max_send_speed(int bytes_per_sec);
+/* Progress of the current or last transfer. Safe to poll while an
+   async request runs. Percent is -1 while the total is unknown. */
+int         whttp_progress_percent(void);
+int         whttp_progress_downloaded(void);
+int         whttp_progress_total(void);
 
 /* multipart/form-data: collect fields and files, then submit. */
 void        whttp_clear_form(void);

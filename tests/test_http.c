@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
 
 
 static int fails = 0;
@@ -131,6 +132,22 @@ int main(void) {
     whttp_get("http://127.0.0.1:18735/set-cookie");
     body = whttp_get("http://127.0.0.1:18735/cookie");
     CHECK(strstr(body, "session=abc123") != NULL);
+
+    /* Resume appends only the missing tail. */
+    {
+        FILE *pf = fopen("/tmp/whttp_test/part.bin", "wb");
+        for (int i = 0; i < 40; i++) fputs("0123456789", pf);
+        fclose(pf);
+        CHECK(whttp_download_resume("http://127.0.0.1:18735/range",
+                                    "/tmp/whttp_test/part.bin") == 1);
+        CHECK(whttp_status() == 206);
+        struct stat pst;
+        CHECK(stat("/tmp/whttp_test/part.bin", &pst) == 0 && pst.st_size == 1000);
+        CHECK(whttp_progress_total() == 600);
+        CHECK(whttp_progress_percent() == 100);
+    }
+    whttp_set_max_recv_speed(0);
+    whttp_set_max_send_speed(0);
 
     system("pkill -f 'echo_server[.]py 18735'");
     if (ep) pclose(ep);
